@@ -259,7 +259,7 @@ class ConfigLoader:
         configs = {
             "api_config": {
                 "url": "https://ipsapro.isoftstone.com/oneapi/v1",  # 移除 /chat/completions，ChatOpenAI 会自动添加
-                "Authorization": "Bearer M2EwZWU5NWQ5ODJmNWE5YjgwOTZlOGFiNjg0N2U5MWItMzYyMTBjMTliMDNkNDUyYjljNGUxNGE5N2M2MDhiMjEtM2EwZmMxOGVkNjdkY2Y3Y2RjOTZmYzk1NGNjOTliZDI=",
+                "Authorization": "*********",
                 "Content-Type": "application/json",  # 修正Content-Type
                 "model_name": "gpt-4o",
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36",
