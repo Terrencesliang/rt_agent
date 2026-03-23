@@ -613,7 +613,7 @@
             border-collapse: collapse;
             font-size: 13px;
             color: #e5e7eb;
-            min-width: 800px;
+            min-width: 1000px;
         }
 
         .table thead {
@@ -1018,18 +1018,21 @@
                             <table class="table">
                                 <thead>
                                     <tr>
-                                        <th>文件名</th>
                                         <th>候选人姓名</th>
-                                        <th>处理状态</th>
+                                        <th>应聘职位</th>
+                                        <th>工作年限</th>
+                                        <th>风险项</th>
                                         <th>匹配度评分</th>
                                         <th>预计薪资</th>
+                                        <th>处理状态</th>
                                         <th>处理时间</th>
+                                        <th>处理耗时</th>
                                     </tr>
                                 </thead>
                                 <tbody id="resume-table-body">
                                     <!-- 空状态 -->
                                     <tr>
-                                        <td colspan="6" style="padding: 40px 0;">
+                                        <td colspan="9" style="padding: 40px 0;">
                                             <div class="empty-state">
                                                 <div class="empty-icon">📤</div>
                                                 <div class="empty-title">暂无处理中的简历</div>
@@ -1475,7 +1478,7 @@
             });
 
             /* ======================================
-               4. 简历处理核心逻辑（修复最后一行未显示问题）
+               4. 简历处理核心逻辑（固定列名+应聘职位+固定风险项）
                ====================================== */
             /**
              * 简历上传处理
@@ -1512,7 +1515,11 @@
 
                     $tableBody.append(`
                         <tr>
-                            <td title="${file.name}">${shortName}</td>
+                            <td>--</td>
+                            <td>--</td>
+                            <td>--</td>
+                            <td>--</td>
+                            <td>--</td>
                             <td>--</td>
                             <td>
                                 <div class="status-text">待处理</div>
@@ -1520,9 +1527,8 @@
                                     <div class="progress-bar" style="width: 0%;"></div>
                                 </div>
                             </td>
-                            <td>--</td>
-                            <td>--</td>
                             <td>${new Date().toLocaleString()}</td>
+                            <td>--</td>
                         </tr>
                     `);
                 });
@@ -1549,7 +1555,7 @@
                         // 恢复空状态
                         $tableBody.html(`
                             <tr>
-                                <td colspan="6" style="padding: 40px 0;">
+                                <td colspan="9" style="padding: 40px 0;">
                                     <div class="empty-state">
                                         <div class="empty-icon">❌</div>
                                         <div class="empty-title">提交失败</div>
@@ -1637,77 +1643,74 @@
             }
 
             /**
-             * 更新简历表格数据
-             * @param {Array} columns - 列名数组
-             * @param {Array} data - 表格数据
-             * @param {number} total - 总简历数
+             * 更新简历表格数据（固定列：姓名、应聘职位、工作年限、风险项、评分、薪资、状态、时间、耗时）
              */
             function updateResumeTable(columns, data, total) {
                 const $tableBody = $('#resume-table-body');
-                const columnIndexes = {
-                    file: columns.indexOf('简历文件名'),
-                    name: columns.indexOf('姓名'),
-                    status: columns.indexOf('简历处理进度'),
-                    score: columns.indexOf('简历分数'),
-                    salary: columns.indexOf('薪资预测'),
-                    time: columns.indexOf('请求时间')
-                };
-
-                // 清空表格并重新渲染
                 $tableBody.empty();
 
-                // 渲染已返回的数据行
-                data.forEach((row, index) => {
-                    const fileName = columnIndexes.file !== -1 ? row[columnIndexes.file] : row[0];
-                    const shortFileName = fileName.length > 20
-                        ? fileName.substring(0, 20) + '...'
-                        : fileName;
+                // 后端字段映射（按你的要求）
+                const nameIndex = columns.indexOf("姓名") ?? -1;
+                const jobIndex = columns.indexOf("求职意向") ?? -1; // 应聘职位从求职意向取
+                const yearIndex = columns.indexOf("工作年限") ?? -1;
+                const scoreIndex = columns.indexOf("简历分数") ?? -1;
+                const salaryIndex = columns.indexOf("薪资预测") ?? -1;
+                const statusIndex = columns.indexOf("简历处理进度") ?? -1;
+                const timeIndex = columns.indexOf("请求时间") ?? -1;
+                const costIndex = columns.indexOf("处理耗时(秒)") ?? -1;
+                const riskIndex = columns.indexOf("风险项") ?? -1;
+                // 渲染已处理数据
+                data.forEach(row => {
+                    const name = nameIndex !== -1 ? row[nameIndex] : "--";
+                    const job = jobIndex !== -1 ? row[jobIndex] : "--";
+                    const year = yearIndex !== -1 ? row[yearIndex] : "--";
+                    const risk = riskIndex !== -1 ? row[riskIndex] : "--";;
+                    const score = scoreIndex !== -1 ? row[scoreIndex] + "分" : "--";
+                    const salary = salaryIndex !== -1 ? row[salaryIndex] : "--";
+                    const statusText = row[statusIndex] || "处理中";
+                    const processTime = timeIndex !== -1 ? row[timeIndex] : new Date().toLocaleString();
+                    const cost = costIndex !== -1 ? row[costIndex] + " 秒" : "--";
 
-                    const name = columnIndexes.name !== -1 ? row[columnIndexes.name] : '--';
-                    const status = columnIndexes.status !== -1 ? row[columnIndexes.status] : '--';
-                    const score = columnIndexes.score !== -1 ? row[columnIndexes.score] : '--';
-                    const salary = columnIndexes.salary !== -1 ? row[columnIndexes.salary] : '--';
-                    const time = columnIndexes.time !== -1 ? row[columnIndexes.time] : new Date().toLocaleString();
-
-                    // 状态显示处理
-                    const isFinished = ['简历打分', '薪资预测', '完成', '预测失败'].includes(status);
-                    const displayStatus = isFinished ? '完成' : (status || '处理中');
-                    const progressPercent = PROGRESS_MAP.get(status) || 0;
+                    // 进度条
+                    const progress = PROGRESS_MAP.get(statusText) || 0;
+                    const showStatus = progress >= 100 ? "完成" : statusText;
 
                     $tableBody.append(`
-                        <tr>
-                            <td title="${fileName}">${shortFileName}</td>
-                            <td>${name}</td>
-                            <td>
-                                <div class="status-text">${displayStatus}</div>
-                                <div class="progress">
-                                    <div class="progress-bar" style="width: ${progressPercent}%;"></div>
-                                </div>
-                            </td>
-                            <td>${score ? score + '分' : '--'}</td>
-                            <td>${salary || '--'}</td>
-                            <td>${time}</td>
-                        </tr>
+                    <tr>
+                        <td>${name}</td>
+                        <td>${job}</td>
+                        <td>${year}</td>
+                        <td>${risk}</td>
+                        <td>${score}</td>
+                        <td>${salary}</td>
+                        <td>
+                            <div class="status-text">${showStatus}</div>
+                            <div class="progress"><div class="progress-bar" style="width:${progress}%"></div></div>
+                        </td>
+                        <td>${processTime}</td>
+                        <td>${cost}</td>
+                    </tr>
                     `);
                 });
 
-                // 补充未加载的行（显示处理中）
-                if (data.length < total && total > 0) {
+                // 补充未处理完的占位行
+                if (data.length < total) {
                     for (let i = data.length; i < total; i++) {
                         $tableBody.append(`
-                            <tr>
-                                <td>--</td>
-                                <td>--</td>
-                                <td>
-                                    <div class="status-text">处理中</div>
-                                    <div class="progress">
-                                        <div class="progress-bar" style="width: 50%;"></div>
-                                    </div>
-                                </td>
-                                <td>--</td>
-                                <td>--</td>
-                                <td>${new Date().toLocaleString()}</td>
-                            </tr>
+                        <tr>
+                            <td>--</td>
+                            <td>--</td>
+                            <td>--</td>
+                            <td>--</td>
+                            <td>--</td>
+                            <td>--</td>
+                            <td>
+                                <div class="status-text">处理中</div>
+                                <div class="progress"><div class="progress-bar" style="width:50%"></div></div>
+                            </td>
+                            <td>${new Date().toLocaleString()}</td>
+                            <td>--</td>
+                        </tr>
                         `);
                     }
                 }
@@ -1715,21 +1718,13 @@
 
             /**
              * 判断所有简历是否处理完成
-             * @param {Array} columns - 列名数组
-             * @param {Array} data - 表格数据
-             * @param {number} total - 总简历数
-             * @returns {boolean} - 是否全部完成
              */
             function isAllResumesCompleted(columns, data, total) {
                 const statusIndex = columns.indexOf('简历处理进度');
-                // 条件1：状态列存在 + 数据行数等于总简历数 + 总简历数大于0
-                const isDataComplete = statusIndex !== -1 && data.length === total && total > 0;
-                if (!isDataComplete) return false;
-
-                // 条件2：所有行的状态都是完成状态
+                if (statusIndex === -1 || data.length !== total || total === 0) return false;
                 return data.every(row => {
-                    const status = row[statusIndex];
-                    return ['简历打分', '薪资预测', '完成', '预测失败'].includes(status);
+                    const s = row[statusIndex];
+                    return ['完成', '预测失败', '简历打分', '薪资预测'].includes(s);
                 });
             }
 
