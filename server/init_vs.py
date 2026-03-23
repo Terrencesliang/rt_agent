@@ -174,6 +174,16 @@ async def test_query():
 
 
 if __name__ == '__main__':
-    # asyncio.run(sequential_execution())
+    import nltk
+    import os
+
+    # 强制使用国内镜像下载 nltk 数据
+    os.environ["NLTK_DOWNLOAD_URL"] = "https://mirrors.tuna.tsinghua.edu.cn/nltk-data/"
+
+    # 下载需要的包
+    nltk.download('averaged_perceptron_tagger_eng')
+    nltk.download('punkt')
+    nltk.download('stopwords')
+    asyncio.run(sequential_execution())
     # 测试
     asyncio.run(test_query())

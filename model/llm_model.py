@@ -258,16 +258,16 @@ class ConfigLoader:
     def get_config_value(self, section: str, key: str) -> str:
         configs = {
             "api_config": {
-                "url": "https://ipsapro.isoftstone.com/oneapi/v1",  # 移除 /chat/completions，ChatOpenAI 会自动添加
-                "Authorization": "*********",
+                "url": "https://ipsapro.isoftstone.com/thor/v1",  # 移除 /chat/completions，ChatOpenAI 会自动添加
+                "Authorization": "sk-Tp3FyE2GPNL6f9dmm1mYaKSeeUXUjYqWuDW1oaLOyQGYWV92",
                 "Content-Type": "application/json",  # 修正Content-Type
-                "model_name": "gpt-4o",
+                "model_name": "gpt-5.1",
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36",
                 "sec-ch-ua-platform": "Windows"
             },
             "erniebot": {
-                "url": "https://ipsapro.isoftstone.com/oneapi/v1/embeddings",
-                "model_name": "text-embedding-ada-002"
+                "url": "https://ipsapro.isoftstone.com/thor/v1/embeddings",
+                "model_name": "Qwen3-Embedding-4B"
             }
         }
         return configs.get(section, {}).get(key, "")
@@ -305,6 +305,55 @@ async def main():
     print(f"嵌入向量形状: {embedding.shape}")
 
 
+import requests
+
+def chat_completion(prompt: str, timeout=60):
+    """
+    调用 Chat 接口（适配你提供的配置）
+    :param prompt: 用户输入的问题
+    :param timeout: 超时时间
+    :return: 接口返回的回答文本
+    """
+    # 你提供的配置
+    base_url = "https://ipsapro.isoftstone.com/thor/v1"
+    api_key = "sk-Tp3FyE2GPNL6f9dmm1mYaKSeeUXUjYqWuDW1oaLOyQGYWV92"
+    model_name = "gpt-4o"
+
+    # 完整接口地址（自动拼接 chat/completions）
+    url = f"{base_url}/chat/completions"
+
+    # 请求头
+    headers = {
+        "Authorization": f"{api_key}",  # 标准 OpenAI 格式必须加 Bearer
+        "Content-Type": "application/json",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36",
+        "sec-ch-ua-platform": "Windows"
+    }
+
+    # 请求体（标准 OpenAI chat 格式）
+    data = {
+        "model": model_name,
+        "messages": [
+            {"role": "user", "content": prompt}
+        ],
+        "temperature": 0  # 可调整
+    }
+
+    try:
+        response = requests.post(url, json=data, headers=headers, timeout=timeout)
+        response.raise_for_status()  # 抛出 HTTP 错误
+
+        result = response.json()
+        # 提取回答
+        answer = result["choices"][0]["message"]["content"].strip()
+        return answer
+
+    except Exception as e:
+        return f"请求失败：{str(e)}"
+
+
+# ====================== 测试调用 ======================
 if __name__ == "__main__":
-    # 运行异步主函数
-    asyncio.run(main())
+    question = "你好，请简单介绍一下自己"
+    res = chat_completion(question)
+    print("回答：", res)

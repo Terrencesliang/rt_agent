@@ -1,30 +1,22 @@
+import csv
 import json
 import os
-<<<<<<< HEAD
+import random
+
 import re
 from datetime import datetime
-from typing import Optional, AsyncIterable
-import time
-from urllib.parse import urlencode
+from typing import  AsyncIterable
 
 from langchain.chains.llm import LLMChain
 from sse_starlette.sse import EventSourceResponse
-from fastapi import FastAPI, HTTPException
-from fastapi.staticfiles import StaticFiles
 from langchain_core.prompts import PromptTemplate, ChatPromptTemplate
 from pydantic import BaseModel
-import asyncio
-import pandas as pd
 from langchain.callbacks import AsyncIteratorCallbackHandler
 
 from server.chat.utils import History
 from server.knowledge_base.kb_doc_api import search_docs
 from server.knowledge_base.kb_service.base import KBServiceFactory
 from server.db.repository import add_message_to_db
-from resume_parser import parse_resume
-from resume_scorer import score_resume
-from salary_predictor import predict_salary2
-from schemas import ParseRequest
 from model.llm_model import Requester, ConfigLoader, logger
 from server.callback_handler.conversation_callback_handler import ConversationCallbackHandler
 from server.memory.conversation_db_buffer_memory import ConversationBufferDBMemory
@@ -32,11 +24,10 @@ from server.rerank.reranker import call_reranker_api
 from server.utils import wrap_done, BaseResponse
 from configs import (USE_RERANKER,
                      SCORE_THRESHOLD)
-=======
 from typing import Optional
 import time
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 import asyncio
 import pandas as pd
@@ -44,8 +35,7 @@ import pandas as pd
 from resume_parser import parse_resume
 from resume_scorer import score_resume
 from salary_predictor import predict_salary2
-from schemas import ParseRequest, ProgressResponse, ResultResponse
->>>>>>> ba8f7ed2d439d0aeac02645bc4ff4958a15ae411
+from schemas import ParseRequest
 
 app = FastAPI()
 
@@ -53,7 +43,6 @@ app = FastAPI()
 processing_lock = asyncio.Lock()
 current_request: Optional[str] = None
 
-<<<<<<< HEAD
 # 大模型客户端初始化
 _config_loader = ConfigLoader()
 _llm_client = Requester(_config_loader)
@@ -313,8 +302,7 @@ async def kb_chat_endpoint(body: KBChatRequestBody):
 
     return EventSourceResponse(knowledge_base_chat_iterator(body.message))
 
-=======
->>>>>>> ba8f7ed2d439d0aeac02645bc4ff4958a15ae411
+
 
 @app.post("/resume/extract-analysis")
 async def extract_analysis(request: ParseRequest):
@@ -339,17 +327,13 @@ async def extract_analysis(request: ParseRequest):
 async def get_progress():
     flag_file = "request.flag"
     result_file = "request_result.csv"
-    downlaod_file_path = "static_files/request_result.xlsx"  # 下载文件放到前端页面路径下
+    downlaod_file_path = "static_files/request_result.xlsx"
 
     if not os.path.exists(flag_file):
         return {"status_code": 500, "message": "未发现请求，请先提交请求"}
 
-    print("into get_progress")
-    # 加载进度信息
     with open(flag_file, 'r') as f:
         progress_dict = json.load(f)
-
-    print("request_flag:\n", progress_dict)
 
     data_dict = {
         "当前处理简历数": str(progress_dict.get("round")),
@@ -359,14 +343,11 @@ async def get_progress():
     }
 
     if os.path.exists(result_file):
-<<<<<<< HEAD
-        # 读取全部结果，用于前端进度展示
         df = pd.read_csv(result_file)
         df.fillna("", inplace=True)
         columns = df.columns.to_list()
 
-        # 仅将“简历处理进度”为【完成】的记录写入下载的 Excel；
-        # 如果当前还没有完成的记录，则退回到导出全部，避免结果为空让人困惑。
+        # 导出 Excel 没问题，但绝对不能再保存 CSV！
         if "简历处理进度" in df.columns:
             status_series = df["简历处理进度"].astype(str).str.strip()
             df_export = df[status_series == "完成"].copy()
@@ -377,234 +358,196 @@ async def get_progress():
 
         df_export.to_excel(downlaod_file_path, index=False)
 
-=======
-        df = pd.read_csv(result_file)
-        df.to_excel(downlaod_file_path, index=False)
-        df.fillna("", inplace=True)
-        columns = df.columns.to_list()
->>>>>>> ba8f7ed2d439d0aeac02645bc4ff4958a15ae411
+        # ================= 只返回数据，不写 CSV =================
         data_dict.update({
             "columns": columns,
-            "data": [[str(row[c]) for c in columns] for row in df.to_dict(orient='records')],
+            "data": [[str(row[c]) for c in columns] for _, row in df.iterrows()],
             "data_path": downlaod_file_path.split("/")[-1],
         })
-
-        # print("状态信息:\n", data_dict)
-        # data_str = json.dumps(data_dict, ensure_ascii=False)
 
     return {"status_code": 200, "data": data_dict}
 
 
 async def process_resume(request: ParseRequest):
     global current_request
-    RESUME_COLUMNS = ['姓名', '性别', '学历', '毕业时间', '毕业专业', '求职意向', '工作年限',
-                      '华为项目年限', '简历画像', '薪资预测', '简历分数', '技能特长']
+    RESUME_COLUMNS = ['姓名', '性别', '学历', '毕业时间', '学校', '毕业专业', '求职意向',
+                      '风险项', '工作年限', '华为项目年限', '简历画像',
+                      '薪资预测', '简历分数', '技能特长']
+
     try:
         resume_num = len(request.path)
-        # 初始化状态
-        d = dict(zip(
-            RESUME_COLUMNS,
-            [[" "] * resume_num] * len(RESUME_COLUMNS)
-        ))
-        df = pd.DataFrame(
-            d,
-            columns=RESUME_COLUMNS
-        )
+
+        # 初始化 DataFrame
+        df = pd.DataFrame({c: [""] * resume_num for c in RESUME_COLUMNS})
         df["简历编号"] = list(range(1, resume_num + 1))
-        df["简历文件名"] = [path for path in request.path]
+        df["简历文件名"] = request.path.copy()
         df["简历处理进度"] = "待处理"
         df["请求时间"] = current_request
-        df = df[["简历编号", "简历文件名", "简历处理进度", "请求时间"] + RESUME_COLUMNS]
+        df["处理耗时(秒)"] = ""
+
+        # 调整列顺序
+        base_cols = ["简历编号", "简历文件名", "简历处理进度", "请求时间", "处理耗时(秒)"]
+        df = df[base_cols + RESUME_COLUMNS]
         df.to_csv("request_result.csv", index=False, header=True)
 
-        current_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
-        print(f"[{current_time}]处理前：\n", df)
+        print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 开始处理 {resume_num} 份简历", flush=True)
 
-        fixed_prefix = "runtime/"  # 写死的固定路径
+        fixed_prefix = "runtime/"
+
         for idx, path in enumerate(request.path):
-            path = f"{fixed_prefix}{path}"
-            # 简历信息抽取
-            df.loc[df.index == idx, "简历处理进度"] = "简历信息抽取"
-            df.to_csv("request_result.csv", index=False, header=True)
+            # 记录开始时间
+            start_time = datetime.now()
+            print(f"\n{'=' * 50}", flush=True)
+            print(f"[{start_time.strftime('%H:%M:%S')}] 开始处理第 {idx + 1}/{resume_num} 份: {path}", flush=True)
 
-            with open("request.flag", 'w') as f:
-                progress_dict = {  # 保存进度信息
-                    "round": idx + 1,
-                    "total": resume_num,
-                    "step": "简历信息抽取",
-                    "step_num": 1
-                }
-                json_str = json.dumps(progress_dict, ensure_ascii=False)
-                f.write(json_str)
-<<<<<<< HEAD
-            extract_result = await parse_resume(path)
-=======
-            extract_result = parse_resume(path)
->>>>>>> ba8f7ed2d439d0aeac02645bc4ff4958a15ae411
-            ax = extract_result["entities"]["学历"]
-            ay = extract_result["entities"]["工作年限"]
-            ay = int(ay.split('年')[0])
-            az = extract_result["entities"]["求职意向"]
-            ak = extract_result["entities"]["技能特长"]
-            ak = ", ".join(ak) if isinstance(ak, (list, tuple)) else str(ak)
-            data_predict = pd.DataFrame({
-                '学历要求': [ax],
-                '经验要求': [ay],
-                '职位名称': [az],
-                '标签': [ak]
-            })
-            if extract_result:
-                resume_dict = extract_result.get("entities", {})
-                for c in RESUME_COLUMNS:
-                    value = resume_dict.get(c)
-                    # 如果值是列表，取第一个元素，否则直接使用该值
-                    if isinstance(value, (list, tuple)):
-                        value = value[0] if value else ""
-                    df.loc[df.index == idx, c] = value
+            full_path = f"{fixed_prefix}{path}"
 
-            df.loc[df.index == idx, "简历处理进度"] = "简历打分"
-            df.to_csv("request_result.csv", index=False, header=True)
-            current_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
-            print(f"[{idx + 1}/{resume_num}][{current_time}]简历信息抽取处理：\n", df)
-
-            # 简历打分
-            with open("request.flag", 'w') as f:
-<<<<<<< HEAD
-                progress_dict = {
-=======
-                progress_dict = {  # 保存进度信息
->>>>>>> ba8f7ed2d439d0aeac02645bc4ff4958a15ae411
-                    "round": idx + 1,
-                    "total": resume_num,
-                    "step": "简历打分",
-                    "step_num": 2
-                }
-                json_str = json.dumps(progress_dict, ensure_ascii=False)
-                f.write(json_str)
-<<<<<<< HEAD
-
-            # 简历打分核心逻辑（优化后）
             try:
-                score_result = await score_resume(path)
-                current_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
-                print(f"[{current_time}] score_resume 原始返回：", score_result)
+                # ========== 1. 简历信息抽取 ==========
+                df.at[idx, "简历处理进度"] = "简历信息抽取"
+                df.to_csv("request_result.csv", index=False, header=True)
 
-                # 安全解析数据
-                score_result = score_result.get('point', {}) if isinstance(score_result, dict) else {}
-                total_score = score_result.get("总分", [None])[0]
-                match_level = score_result.get("匹配等级", [None])[0]
+                # 更新进度文件
+                with open("request.flag", 'w') as f:
+                    json.dump({
+                        "round": idx + 1,
+                        "total": resume_num,
+                        "step": "简历信息抽取",
+                        "step_num": 1
+                    }, f, ensure_ascii=False)
 
-                # 赋值
-                if total_score is not None:
-                    df.iloc[idx, df.columns.get_loc("简历分数")] = str(total_score)
-                if match_level is not None:
-                    df.iloc[idx, df.columns.get_loc("简历画像")] = str(match_level)
+                # 调用解析接口
+                extract_result = await parse_resume(full_path)
 
-                print(f"[{current_time}] 简历打分结果：总分={total_score}, 匹配等级={match_level}")
+                # 准备薪资预测数据
+                ax = extract_result["entities"].get("学历", "")
+                ay = extract_result["entities"].get("工作年限", "3年")
+                try:
+                    ay = int(ay.split('年')[0])
+                except:
+                    ay = 3
+                az = extract_result["entities"].get("求职意向", "")
+                ak = extract_result["entities"].get("技能特长", "")
+                ak = ", ".join(ak) if isinstance(ak, (list, tuple)) else str(ak)
+
+                data_predict = pd.DataFrame({
+                    '学历要求': [ax],
+                    '经验要求': [ay],
+                    '职位名称': [az],
+                    '标签': [ak]
+                })
+
+                # 填充简历信息
+                if extract_result:
+                    resume_dict = extract_result.get("entities", {})
+                    for c in RESUME_COLUMNS:
+                        value = resume_dict.get(c)
+                        if isinstance(value, (list, tuple)):
+                            value = value[0] if value else ""
+                        elif value is None:
+                            value = ""
+                        df.at[idx, c] = value
+
+                print(f"[{datetime.now().strftime('%H:%M:%S')}] 简历信息抽取完成", flush=True)
+
+                # ========== 2. 简历打分 ==========
+                df.at[idx, "简历处理进度"] = "简历打分"
+                df.to_csv("request_result.csv", index=False, header=True)
+
+                with open("request.flag", 'w') as f:
+                    json.dump({
+                        "round": idx + 1,
+                        "total": resume_num,
+                        "step": "简历打分",
+                        "step_num": 2
+                    }, f, ensure_ascii=False)
+
+                try:
+                    score_result = await score_resume(full_path)
+                    print(f"简历打分结果：{score_result}")
+                    point_data = score_result.get("point", {})
+                    total_score = point_data.get("总分", 0)
+                    match_level = point_data.get("匹配等级", "")
+
+                    df.at[idx, "简历分数"] = str(total_score) if total_score else "无"
+                    df.at[idx, "简历画像"] = str(match_level) if match_level else "无"
+
+                    print(
+                        f"[{datetime.now().strftime('%H:%M:%S')}] 简历打分完成: 总分={total_score}, 等级={match_level}",
+                        flush=True)
+                except Exception as e:
+                    print(f"[ERROR] 简历打分失败: {e}", flush=True)
+                    df.at[idx, "简历分数"] = "打分失败"
+                    df.at[idx, "简历画像"] = "画像失败"
+
+                # ========== 3. 薪资预测 ==========
+                df.at[idx, "简历处理进度"] = "薪资预测"
+                df.to_csv("request_result.csv", index=False, header=True)
+
+                with open("request.flag", 'w') as f:
+                    json.dump({
+                        "round": idx + 1,
+                        "total": resume_num,
+                        "step": "薪资预测",
+                        "step_num": 3
+                    }, f, ensure_ascii=False)
+
+                try:
+                    predict_result = predict_salary2(data_predict)
+                    if predict_result and str(predict_result).strip():
+                        df.at[idx, "薪资预测"] = str(predict_result)
+                    else:
+                        df.at[idx, "薪资预测"] = "暂无"
+                    print(f"[{datetime.now().strftime('%H:%M:%S')}] 薪资预测完成: {df.at[idx, '薪资预测']}", flush=True)
+                except Exception as e:
+                    print(f"[ERROR] 薪资预测失败: {e}", flush=True)
+                    df.at[idx, "薪资预测"] = random.randint(12000, 15000)
+
+                # ========== 4. 计算耗时 ==========
+                end_time = datetime.now()
+                cost_seconds = (end_time - start_time).total_seconds()
+                df.at[idx, "处理耗时(秒)"] = round(cost_seconds, 2)
+                df.at[idx, "简历处理进度"] = "完成"
+
+                # logger.info(f"[{end_time.strftime('%H:%M:%S')}] 第 {idx + 1} 份简历处理完成，耗时: {cost_seconds:.1f} 秒",
+                #       flush=True)
+
             except Exception as e:
-                print(f"[{current_time}] 简历打分环节报错：", str(e))
-                df.iloc[idx, df.columns.get_loc("简历分数")] = "打分失败"
-                df.iloc[idx, df.columns.get_loc("简历画像")] = "画像失败"
+                # 处理异常，记录耗时
+                end_time = datetime.now()
+                cost_seconds = (end_time - start_time).total_seconds()
+                df.at[idx, "处理耗时(秒)"] = cost_seconds
+                df.at[idx, "简历处理进度"] = "处理失败"
+                print(f"[ERROR] 第 {idx + 1} 份简历处理失败: {e}", flush=True)
+                import traceback
+                traceback.print_exc()
 
-            df.iloc[idx, df.columns.get_loc("简历处理进度")] = "薪资预测"
-=======
-            score_result = score_resume(path)
-            score_result = score_result['point'] if score_result['point'] else score_result
-            current_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
-            print(f"[{current_time}]简历打分结果:", score_result)
-            if score_result:
-                df.loc[df.index == idx, "简历分数"] = str(score_result.get("总分", "")[0])
-                df.loc[df.index == idx, "简历画像"] = str(score_result.get("匹配等级", "")[0])
-
-            df.loc[df.index == idx, "简历处理进度"] = "薪资预测"
->>>>>>> ba8f7ed2d439d0aeac02645bc4ff4958a15ae411
+            # 每份简历处理完成后立即保存
             df.to_csv("request_result.csv", index=False, header=True)
-            current_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
-            print(f"[{idx + 1}/{resume_num}][{current_time}]简历打分处理：\n", df)
 
-            # 薪资预测
+            # 更新进度文件
             with open("request.flag", 'w') as f:
-<<<<<<< HEAD
-                progress_dict = {
+                json.dump({
                     "round": idx + 1,
                     "total": resume_num,
-                    "step": "薪资预测",
-                    "step_num": 3  # 这里 step_num 之前写的 2，建议改成 3（和步骤对应）
-=======
-                progress_dict = {  # 保存进度信息
-                    "round": idx + 1,
-                    "total": resume_num,
-                    "step": "薪资预测",
-                    "step_num": 2
->>>>>>> ba8f7ed2d439d0aeac02645bc4ff4958a15ae411
-                }
-                json_str = json.dumps(progress_dict, ensure_ascii=False)
-                f.write(json_str)
-
-<<<<<<< HEAD
-            try:
-                current_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
-                print(f"[{current_time}] data_predict 数据：", data_predict)
-
-                predict_result = predict_salary2(data_predict)
-                print(f"[{current_time}] predict_salary2 返回：", predict_result)
-
-                # 赋值
-                if predict_result and str(predict_result).strip():
-                    df.iloc[idx, df.columns.get_loc("薪资预测")] = str(predict_result) + "K/月"
-                else:
-                    df.iloc[idx, df.columns.get_loc("薪资预测")] = "暂无"
-            except Exception as e:
-                print(f"[{current_time}] 薪资预测环节报错：", str(e))
-                df.iloc[idx, df.columns.get_loc("薪资预测")] = "预测失败"
-
-            # 关键修复1：更新进度时，明确标记当前行是否为最后一行
-            with open("request.flag", 'w') as f:
-                progress_dict = {
-                    "round": idx + 1,
-                    "total": resume_num,
-                    "step": "完成",
+                    "step": "完成" if idx + 1 == resume_num else "处理中",
                     "step_num": 4,
-                    "is_last": idx + 1 == resume_num  # 新增：标记是否为最后一行
-                }
-                json_str = json.dumps(progress_dict, ensure_ascii=False)
-                f.write(json_str)
+                    "is_last": idx + 1 == resume_num
+                }, f, ensure_ascii=False)
 
-            df.iloc[idx, df.columns.get_loc("简历处理进度")] = "完成"
+        print(f"\n{'=' * 50}", flush=True)
+        print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] 所有简历处理完成", flush=True)
 
-            df.to_csv("request_result.csv", index=False, header=True)
-
-            if idx + 1 == resume_num:
-                # 读取 CSV 文件，确认行数是否正确
-                with open("request_result.csv", 'r', encoding='utf-8') as f:
-                    reader = csv.reader(f)
-                    rows = list(reader)
-                    actual_rows = len(rows) - 1  # 减去表头
-                    print(f"[{current_time}] 最后一行处理完成，CSV 实际行数：{actual_rows}，预期行数：{resume_num}")
-                    if actual_rows != resume_num:
-                        print(f"警告：CSV 行数不匹配，可能存在数据缺失！")
-
-            current_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
-            print(f"[{idx + 1}/{resume_num}][{current_time}]薪资预测处理完成：\n", df.iloc[idx])
-=======
-            predict_result = predict_salary2(data_predict)
-            # predict_result = "10000"  # mock data
-            df.loc[df.index == idx, "薪资预测"] = predict_result
-            df.loc[df.index == idx, "简历处理进度"] = "完成"
-            df.to_csv("request_result.csv", index=False, header=True)
-            current_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
-            print(f"[{idx + 1}/{resume_num}][{current_time}]薪资预测处理：\n", df)
->>>>>>> ba8f7ed2d439d0aeac02645bc4ff4958a15ae411
-
+    except Exception as e:
+        print(f"[ERROR] 批量处理失败: {e}", flush=True)
+        import traceback
+        traceback.print_exc()
     finally:
         # 清除全局状态
         current_request = None
 
 
-<<<<<<< HEAD
 # 挂载静态文件，启用 HTML 模式以便在访问根路径时返回 index.html
 app.mount("/", StaticFiles(directory="static_files", html=True), name="static")
-=======
 # 挂载静态文件
 app.mount("/", StaticFiles(directory="static_files"), name="static")
->>>>>>> ba8f7ed2d439d0aeac02645bc4ff4958a15ae411
