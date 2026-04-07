@@ -5,11 +5,13 @@ import random
 
 import re
 from datetime import datetime
-from typing import  AsyncIterable
+from typing import AsyncIterable
 
 from langchain.chains.llm import LLMChain
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.runnables import RunnableWithMessageHistory
 from sse_starlette.sse import EventSourceResponse
-from langchain_core.prompts import PromptTemplate, ChatPromptTemplate
+from langchain_core.prompts import PromptTemplate, ChatPromptTemplate, MessagesPlaceholder
 from pydantic import BaseModel
 from langchain.callbacks import AsyncIteratorCallbackHandler
 
@@ -19,6 +21,7 @@ from server.knowledge_base.kb_service.base import KBServiceFactory
 from server.db.repository import add_message_to_db
 from model.llm_model import Requester, ConfigLoader, logger
 from server.callback_handler.conversation_callback_handler import ConversationCallbackHandler
+from server.memory.conversation_callback import CustomDBChatMessageHistory
 from server.memory.conversation_db_buffer_memory import ConversationBufferDBMemory
 from server.rerank.reranker import call_reranker_api
 from server.utils import wrap_done, BaseResponse
@@ -77,92 +80,55 @@ async def chat_endpoint(body: ChatRequestBody):
     """
     通用大模型聊天接口，前端大模型对话面板调用。
     """
+    requester = Requester(_config_loader)
+    # 创建天璇API的实例
+    llm = requester.get_ChatOpenAI(
+        temperature=0,
+        max_tokens=4096,
+        streaming=True
+    )
+    # 2. 构建 Prompt (使用 MessagesPlaceholder 自动处理历史消息)
+    prompt = ChatPromptTemplate.from_messages([
+        ("system", "你是一个智能助手。"),
+        MessagesPlaceholder(variable_name="history"),  # 这里会自动注入历史消息对象
+        ("human", "{input}")
+    ])
+    # 3. 构建基础链 (Chain)
+    # 使用 LCEL 语法
+    chain = prompt | llm | StrOutputParser()
+
+    # 4. 定义获取历史记录的函数 (闭包形式)
+    # 这样可以将 body.conversation_id 传递给 History 类
+    def get_session_history(session_id: str):
+        # 这里返回你的自定义 DB 历史类实例
+        # 确保 CustomDBChatMessageHistory 实现了 BaseChatMessageHistory 接口
+        return CustomDBChatMessageHistory(session_id, body.prompt_name)
+
+    chain_with_history = RunnableWithMessageHistory(
+        chain,
+        get_session_history,
+        input_messages_key="input",
+        history_messages_key="history"
+    )
 
     async def chat_iterator() -> AsyncIterable[str]:
         message_id = None
         try:
-            callback = AsyncIteratorCallbackHandler()
-            callbacks = [callback]
-            memory = None
-
             # 构造一个新的message记录
             message_id = await add_message_to_db(body.message, body.conversation_id, body.prompt_name)
 
-            conversation_callback = ConversationCallbackHandler(query=body.message,
-                                                                conversation_id=body.conversation_id,
-                                                                message_id=message_id,
-                                                                chat_type=body.prompt_name,
-                                                                )
-            callbacks.append(conversation_callback)
-            requester = Requester(_config_loader)
-            # 创建天璇API的实例
-            model = requester.get_ChatOpenAI(
-                temperature=0,
-                max_tokens=4096,
-                streaming=True,
-                callbacks=callbacks
-            )
-            if body.conversation_id:
-                # 使用memory 时必须 prompt 必须含有memory.memory_key 对应的变量
-                prompt = get_prompt_template("general_chat", "chat_with_history")
-                chat_prompt = PromptTemplate.from_template(prompt)
+            config = {"configurable": {"session_id": body.conversation_id}}
+            async for chunk in chain_with_history.astream(
+                    {"input": body.message},
+                    config=config
+            ):
+                # chunk 是字符串 (因为加了 StrOutputParser)
+                yield json.dumps({"text": chunk, "message_id": message_id}, ensure_ascii=False)
 
-                # 创建一个用于 memory 的 ChatOpenAI 实例
-                memory_llm = requester.get_ChatOpenAI(
-                    temperature=0,
-                    max_tokens=4096,
-                )
-
-                # 根据conversation_id 获取message 列表进而拼凑 memory
-                memory = ConversationBufferDBMemory(
-                    conversation_id=body.conversation_id,
-                    llm=memory_llm,
-                    chat_type="general_chat",
-                    message_limit=10
-                )
-
-                # 获取历史记录
-                history = memory.load_memory_variables({})
-                history = history.get("history", [])
-
-            # 使用 RunnableSequence 替代 LLMChain
-            chain = chat_prompt | model
-
-            # Begin a task that runs in the background.
-            task = asyncio.create_task(wrap_done(
-                chain.ainvoke({
-                    "input": body.message,
-                    "history": history if body.conversation_id else []
-                }),
-                callback.done),
-            )
-
-            async for token in callback.aiter():
-                # Use server-sent-events to stream the response
-                yield json.dumps(
-                    {"text": token, "message_id": message_id},
-                    ensure_ascii=False)
-            # else:
-            #     answer = ""
-            #     async for token in callback.aiter():
-            #         answer += token
-            #     yield json.dumps(
-            #         {"text": answer, "message_id": message_id},
-            #         ensure_ascii=False)
-
-            await task
         except Exception as e:
             logger.error(f"Chat error: {str(e)}", exc_info=True)
-            if message_id:
-                yield json.dumps(
-                    {"text": f"发生错误: {str(e)}", "message_id": message_id},
-                    ensure_ascii=False
-                )
-            else:
-                yield json.dumps(
-                    {"text": f"发生错误: {str(e)}", "message_id": "error"},
-                    ensure_ascii=False
-                )
+            error_msg = f"发生错误: {str(e)}"
+            yield json.dumps({"text": error_msg, "message_id": message_id or "error"}, ensure_ascii=False)
 
     return EventSourceResponse(chat_iterator())
 
@@ -301,7 +267,6 @@ async def kb_chat_endpoint(body: KBChatRequestBody):
         await task
 
     return EventSourceResponse(knowledge_base_chat_iterator(body.message))
-
 
 
 @app.post("/resume/extract-analysis")
